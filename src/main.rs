@@ -28,15 +28,16 @@ const BOX_RADIUS: f32 = 12.0;
 const BUTTON_RADIUS: f32 = 9.0;
 
 const USAGE: &str = "\
-Usage: ocrz [--json | --gui] [IMAGE]
+Usage: ocrz [--json | --gui [--no-capture]] [IMAGE]
 
 Translates the English text in an area of the screen that you select, or in an
 image file, and prints the result.
 
-  IMAGE       Read this image file instead of the screen
-  --json      Print one JSON object to stdout, for scripts and LLMs
-  --gui       Open a window; without IMAGE it starts empty
-  -h, --help  Show this help
+  IMAGE         Read this image file instead of the screen
+  --json        Print one JSON object to stdout, for scripts and LLMs
+  --gui         Show the result in a window
+  --no-capture  With --gui, open an empty window instead of selecting an area
+  -h, --help    Show this help
 
 JSON output:
   {\"source\":\"Hello.\",\"translation\":\"...\",\"truncated\":false}
@@ -55,11 +56,20 @@ Exit status: 0 success, 1 failure or incomplete translation, 2 wrong usage
 Example:
   ocrz --json picture.png";
 
+/// Where the window gets its first text from.
+#[derive(Debug, Clone, PartialEq)]
+enum Source {
+    Screen,
+    Image(PathBuf),
+    /// Nowhere; it starts empty.
+    Empty,
+}
+
 /// What to do at startup.
 #[derive(Debug, PartialEq)]
 enum Start {
     Cli { image: Option<PathBuf>, json: bool },
-    Gui(Option<PathBuf>),
+    Gui(Source),
     Help,
 }
 
@@ -67,11 +77,13 @@ impl Start {
     fn parse(args: impl Iterator<Item = OsString>) -> Result<Self, String> {
         let mut gui = false;
         let mut json = false;
+        let mut no_capture = false;
         let mut image = None;
         for arg in args {
             match arg.to_str() {
                 Some("--gui") => gui = true,
                 Some("--json") => json = true,
+                Some("--no-capture") => no_capture = true,
                 Some("-h" | "--help") => return Ok(Self::Help),
                 Some(flag) if flag.starts_with('-') => {
                     return Err(format!("Unknown option: {flag}"));
@@ -85,8 +97,15 @@ impl Start {
         if gui && json {
             return Err("--json cannot be combined with --gui".into());
         }
+        if no_capture && !gui {
+            return Err("--no-capture requires --gui".into());
+        }
         Ok(if gui {
-            Self::Gui(image)
+            Self::Gui(match image {
+                Some(path) => Source::Image(path),
+                None if no_capture => Source::Empty,
+                None => Source::Screen,
+            })
         } else {
             Self::Cli { image, json }
         })
@@ -94,8 +113,8 @@ impl Start {
 }
 
 fn main() -> ExitCode {
-    let image = match Start::parse(std::env::args_os().skip(1)) {
-        Ok(Start::Gui(image)) => image,
+    let source = match Start::parse(std::env::args_os().skip(1)) {
+        Ok(Start::Gui(source)) => source,
         Ok(Start::Cli { image, json }) => {
             return cli::run(image, json);
         }
@@ -114,7 +133,7 @@ fn main() -> ExitCode {
     };
 
     // A daemon keeps running without a window, which is needed while capturing.
-    let result = iced::daemon(move || App::new(image.clone()), App::update, App::view)
+    let result = iced::daemon(move || App::new(source.clone()), App::update, App::view)
         .title("OCR Translate")
         .subscription(App::subscription)
         .default_font(FONT)
@@ -191,8 +210,8 @@ enum Message {
 }
 
 impl App {
-    /// Starts by recognizing the image file, or empty if there is none.
-    fn new(image: Option<PathBuf>) -> (Self, Task<Message>) {
+    /// When capturing the screen, the window opens only after the capture.
+    fn new(source: Source) -> (Self, Task<Message>) {
         let mut app = Self {
             window: None,
             size: Size::new(520.0, 460.0),
@@ -203,9 +222,10 @@ impl App {
             run: 0,
             running: None,
         };
-        let task = match image {
-            None => app.open_window(),
-            Some(path) => {
+        let task = match source {
+            Source::Screen => Task::perform(capture::capture(), Message::Captured),
+            Source::Empty => app.open_window(),
+            Source::Image(path) => {
                 let task = match std::fs::read(&path) {
                     Ok(image) => {
                         app.image = image;
@@ -241,6 +261,7 @@ impl App {
         open.then(|_| iced::widget::operation::focus(SOURCE_ID))
     }
 
+    /// Captures the screen after the window has been closed.
     fn capture() -> Task<Message> {
         let capture = async {
             // Let the closing animation finish, or the window ends up in the
@@ -637,7 +658,7 @@ mod tests {
     use iced_test::simulator::Simulator;
 
     fn app(status: Status) -> App {
-        let (mut app, _) = App::new(None);
+        let (mut app, _) = App::new(Source::Empty);
         app.status = status;
         app
     }
@@ -672,9 +693,15 @@ mod tests {
                 json: false
             })
         );
-        assert_eq!(parse(&["--gui"]), Ok(Start::Gui(None)));
-        assert_eq!(parse(&["--gui", "a.png"]), Ok(Start::Gui(image())));
-        assert_eq!(parse(&["a.png", "--gui"]), Ok(Start::Gui(image())));
+        let gui_image = || Ok(Start::Gui(Source::Image("a.png".into())));
+        assert_eq!(parse(&["--gui"]), Ok(Start::Gui(Source::Screen)));
+        assert_eq!(
+            parse(&["--gui", "--no-capture"]),
+            Ok(Start::Gui(Source::Empty))
+        );
+        assert_eq!(parse(&["--gui", "a.png"]), gui_image());
+        assert_eq!(parse(&["a.png", "--gui"]), gui_image());
+        assert!(parse(&["--no-capture"]).is_err());
         assert_eq!(parse(&["--help"]), Ok(Start::Help));
         let json = Start::Cli {
             image: image(),
@@ -688,11 +715,21 @@ mod tests {
 
     #[test]
     fn starts_empty_and_translates_typed_text() {
-        let (mut app, _) = App::new(None);
+        let (mut app, _) = App::new(Source::Empty);
+        assert!(app.window.is_some());
         assert_eq!(app.status, Status::Idle);
         app.source = text_editor::Content::with_text("Hello");
         let _ = app.update(Message::Translate);
         assert_eq!(app.status, Status::Translating);
+    }
+
+    #[test]
+    fn opens_the_window_after_the_first_capture() {
+        let (mut app, _) = App::new(Source::Screen);
+        assert_eq!(app.window, None);
+        let _ = app.update(Message::Captured(Ok(None)));
+        assert!(app.window.is_some());
+        assert_eq!(app.status, Status::Idle);
     }
 
     #[test]

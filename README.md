@@ -39,10 +39,11 @@ This puts `ocrz` in `~/.cargo/bin`. Run the same command again to update.
 ## Usage
 
 ```sh
-ocrz                    # select an area, print the result
-ocrz picture.png        # read an image file, print the result
-ocrz --gui              # open an empty window
-ocrz --gui picture.png  # read an image file in the window
+ocrz                     # select an area, print the result
+ocrz picture.png         # read an image file, print the result
+ocrz --gui               # select an area, show the result in a window
+ocrz --gui picture.png   # read an image file in the window
+ocrz --gui --no-capture  # open an empty window
 ```
 
 In the terminal, the English text goes to stderr and the translation to stdout,
@@ -94,9 +95,12 @@ OCR works offline.
 
 ## The window
 
-With `--gui`, type or paste English text and press `Ctrl+Enter`, or use the capture
-button to select an area of the screen. The window hides while you select, and
-canceling brings it back with your text.
+With `--gui`, you first select an area of the screen, and then the window opens with
+the result. If you cancel, it opens empty. Add `--no-capture` to skip the selection.
+
+In the window, type or paste English text and press `Ctrl+Enter`, or use the capture
+button to select another area. The window hides while you select, and canceling
+brings it back with your text.
 
 The window uses icons instead of labels. The upper box holds the English text,
 which you can edit. The lower box holds the translation, which you can select and copy
