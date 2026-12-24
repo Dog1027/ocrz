@@ -13,7 +13,8 @@ use iced::{
 };
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
+use std::time::Duration;
 
 const FONT: Font = Font::with_name("Noto Sans CJK TC");
 
@@ -25,7 +26,6 @@ const EDGE: f32 = 6.0;
 const BOX_RADIUS: f32 = 12.0;
 const BUTTON_RADIUS: f32 = 9.0;
 
-const CAPTURE_FLAG: &str = "--ocr";
 const USAGE: &str = "\
 Usage: ocrz0u44 [--ocr | IMAGE]
 
@@ -35,7 +35,7 @@ Usage: ocrz0u44 [--ocr | IMAGE]
   -h, --help     Show this help";
 
 /// What to do at startup.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Start {
     Empty,
     Capture,
@@ -52,7 +52,7 @@ impl Start {
             return Err(format!("Unexpected argument: {}", extra.display()));
         }
         match first.to_str() {
-            Some(CAPTURE_FLAG) => Ok(Self::Capture),
+            Some("--ocr") => Ok(Self::Capture),
             Some("-h" | "--help") => Ok(Self::Help),
             Some(flag) if flag.starts_with('-') => Err(format!("Unknown option: {flag}")),
             _ => Ok(Self::File(first.into())),
@@ -68,49 +68,27 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let image = match start {
-        Start::Help => {
-            println!("{USAGE}");
-            return ExitCode::SUCCESS;
-        }
-        Start::Empty => Ok(None),
-        Start::File(path) => std::fs::read(&path)
-            .map(Some)
-            .map_err(|e| format!("Cannot read {}: {e}", path.display())),
-        Start::Capture => {
-            let captured = tokio::runtime::Runtime::new()
-                .map_err(|e| format!("Cannot start: {e}"))
-                .and_then(|runtime| runtime.block_on(capture::capture()));
-            // Canceling the capture ends the program.
-            if let Ok(None) = captured {
-                return ExitCode::SUCCESS;
-            }
-            captured
-        }
-    };
+    if start == Start::Help {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
 
-    let result = iced::application(move || App::new(image.clone()), App::update, App::view)
-        .title("OCR Translate")
-        .subscription(App::subscription)
-        .default_font(FONT)
-        // The root container paints the whole window, including its rounded
-        // corners, so the window itself is transparent and has no system frame.
-        .style(|_, theme| iced::theme::Style {
-            background_color: Color::TRANSPARENT,
-            text_color: theme.palette().text,
-        })
-        .window(window::Settings {
-            size: Size::new(520.0, 460.0),
-            transparent: true,
-            decorations: false,
-            min_size: Some(Size::new(340.0, 300.0)),
-            platform_specific: window::settings::PlatformSpecific {
-                application_id: "ocrz0u44".into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .run();
+    // A daemon keeps running without a window, which is needed while capturing.
+    let result = iced::daemon(
+        move || App::new(start.clone()),
+        App::update,
+        App::window_view,
+    )
+    .title("OCR Translate")
+    .subscription(App::subscription)
+    .default_font(FONT)
+    // The root container paints the whole window, including its rounded
+    // corners, so the window itself is transparent and has no system frame.
+    .style(|_, theme| iced::theme::Style {
+        background_color: Color::TRANSPARENT,
+        text_color: theme.palette().text,
+    })
+    .run();
 
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -122,6 +100,10 @@ fn main() -> ExitCode {
 }
 
 struct App {
+    /// The open window; `None` while capturing the screen.
+    window: Option<window::Id>,
+    /// Remembered so that the window reopens at the same size.
+    size: Size,
     config: Config,
     image: Vec<u8>,
     source: text_editor::Content,
@@ -156,6 +138,12 @@ enum Retry {
 
 #[derive(Debug, Clone)]
 enum Message {
+    Capture,
+    Captured {
+        result: Result<Option<Vec<u8>>, String>,
+        /// Whether a window was open before the capture.
+        had_window: bool,
+    },
     Recognized(Result<String, String>),
     Edited(text_editor::Action),
     TranslationAction(text_editor::Action),
@@ -166,13 +154,16 @@ enum Message {
     Retry(Retry),
     Drag,
     Resize(window::Direction),
+    Resized(Size),
+    Closed(window::Id),
     Close,
 }
 
 impl App {
-    /// Starts by recognizing the image, or empty if there is none.
-    fn new(image: Result<Option<Vec<u8>>, String>) -> (Self, Task<Message>) {
+    fn new(start: Start) -> (Self, Task<Message>) {
         let mut app = Self {
+            window: None,
+            size: Size::new(520.0, 460.0),
             config: Config::default(),
             image: Vec::new(),
             source: text_editor::Content::new(),
@@ -181,22 +172,63 @@ impl App {
             run: 0,
             running: None,
         };
-        match image {
-            Ok(Some(image)) => app.image = image,
-            Ok(None) => return (app, iced::widget::operation::focus(SOURCE_ID)),
-            Err(message) => {
-                app.status = Status::Failed {
-                    message,
-                    retry: Retry::Capture,
+        let task = match start {
+            Start::Empty | Start::Help => app.open_window(),
+            Start::Capture => Self::capture(false),
+            Start::File(path) => {
+                let task = match std::fs::read(&path) {
+                    Ok(image) => {
+                        app.image = image;
+                        app.recognize()
+                    }
+                    Err(e) => {
+                        app.status = Status::Failed {
+                            message: format!("Cannot read {}: {e}", path.display()),
+                            retry: Retry::Capture,
+                        };
+                        Task::none()
+                    }
                 };
-                return (app, Task::none());
+                Task::batch([app.open_window(), task])
             }
-        }
-        let task = app.recognize();
+        };
         (app, task)
     }
 
+    fn open_window(&mut self) -> Task<Message> {
+        let (id, open) = window::open(window::Settings {
+            size: self.size,
+            transparent: true,
+            decorations: false,
+            min_size: Some(Size::new(340.0, 300.0)),
+            platform_specific: window::settings::PlatformSpecific {
+                application_id: "ocrz0u44".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        self.window = Some(id);
+        open.then(|_| iced::widget::operation::focus(SOURCE_ID))
+    }
+
+    fn capture(had_window: bool) -> Task<Message> {
+        let capture = async move {
+            if had_window {
+                // Let the closing animation finish, or the window ends up in
+                // the picture.
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            capture::capture().await
+        };
+        Task::perform(capture, move |result| Message::Captured {
+            result,
+            had_window,
+        })
+    }
+
     fn recognize(&mut self) -> Task<Message> {
+        self.running = None;
+        self.run += 1;
         self.status = Status::Recognizing;
         Task::perform(ocr::recognize(self.image.clone()), Message::Recognized)
     }
@@ -234,6 +266,35 @@ impl App {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::Capture => {
+                // Close the window so that it does not cover the screen. The
+                // text stays here and is back when the window reopens.
+                if let Some(id) = self.window.take() {
+                    return Task::batch([window::close(id), Self::capture(true)]);
+                }
+            }
+            Message::Captured {
+                result: Ok(None),
+                had_window: false,
+            } => return iced::exit(),
+            Message::Captured { result, .. } => {
+                let task = match result {
+                    Ok(Some(image)) => {
+                        self.image = image;
+                        self.recognize()
+                    }
+                    // Canceled: go back to how things were.
+                    Ok(None) => Task::none(),
+                    Err(message) => {
+                        self.status = Status::Failed {
+                            message,
+                            retry: Retry::Capture,
+                        };
+                        Task::none()
+                    }
+                };
+                return Task::batch([self.open_window(), task]);
+            }
             Message::Recognized(Ok(text)) if text.is_empty() => {
                 self.status = Status::Failed {
                     message: "No text was found. Capture another area.".into(),
@@ -276,31 +337,24 @@ impl App {
             }
             Message::Retry(Retry::Recognize) => return self.recognize(),
             Message::Retry(Retry::Translate) => return self.translate(),
-            // Capture again by restarting, so the old window does not cover the screen.
-            Message::Retry(Retry::Capture) => {
-                match std::env::current_exe()
-                    .and_then(|exe| Command::new(exe).arg(CAPTURE_FLAG).spawn())
-                {
-                    Ok(_) => return iced::exit(),
-                    Err(e) => {
-                        self.status = Status::Failed {
-                            message: format!("Cannot capture again: {e}"),
-                            retry: Retry::Capture,
-                        };
-                    }
-                }
-            }
+            Message::Retry(Retry::Capture) => return self.update(Message::Capture),
             Message::Drag => return window::latest().and_then(window::drag),
             Message::Resize(direction) => {
                 return window::latest().and_then(move |id| window::drag_resize(id, direction));
             }
+            Message::Resized(size) => self.size = size,
+            // Closed by the desktop, not by a capture, which clears `window` first.
+            Message::Closed(id) if self.window == Some(id) => return iced::exit(),
+            Message::Closed(_) => {}
             Message::Close => return iced::exit(),
         }
         Task::none()
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        iced::event::listen_with(|event, _status, _window| match event {
+        iced::event::listen_with(|event, _status, window| match event {
+            iced::Event::Window(window::Event::Resized(size)) => Some(Message::Resized(size)),
+            iced::Event::Window(window::Event::Closed) => Some(Message::Closed(window)),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
                 match key {
                     keyboard::Key::Named(keyboard::key::Named::Escape) => Some(Message::Close),
@@ -312,6 +366,10 @@ impl App {
             }
             _ => None,
         })
+    }
+
+    fn window_view(&self, _window: window::Id) -> Element<'_, Message> {
+        self.view()
     }
 
     fn view(&self) -> Element<'_, Message> {
@@ -345,6 +403,7 @@ impl App {
                 mouse_area(space().width(Fill).height(32))
                     .on_press(Message::Drag)
                     .interaction(mouse::Interaction::Grab),
+                icon_button(icons::CAPTURE, (!busy).then_some(Message::Capture)),
                 icon_button(icons::REFRESH, (!busy).then_some(Message::Translate)),
                 icon_button(
                     icons::COPY,
@@ -555,7 +614,7 @@ mod tests {
     use iced_test::simulator::Simulator;
 
     fn app(status: Status) -> App {
-        let (mut app, _) = App::new(Err(String::new()));
+        let (mut app, _) = App::new(Start::Empty);
         app.status = status;
         app
     }
@@ -581,11 +640,43 @@ mod tests {
 
     #[test]
     fn starts_empty_and_translates_typed_text() {
-        let (mut app, _) = App::new(Ok(None));
+        let (mut app, _) = App::new(Start::Empty);
         assert_eq!(app.status, Status::Idle);
         app.source = text_editor::Content::with_text("Hello");
         let _ = app.update(Message::Translate);
         assert_eq!(app.status, Status::Translating);
+    }
+
+    #[test]
+    fn canceling_a_capture_keeps_the_text() {
+        let mut app = app(Status::Done);
+        app.source = text_editor::Content::with_text("kept");
+        let window = app.window.unwrap();
+
+        let _ = app.update(Message::Capture);
+        assert_eq!(app.window, None);
+        // The window closing for a capture must not end the program.
+        assert_eq!(app.update(Message::Closed(window)).units(), 0);
+
+        let _ = app.update(Message::Captured {
+            result: Ok(None),
+            had_window: true,
+        });
+        assert!(app.window.is_some_and(|id| id != window));
+        assert_eq!(app.source.text(), "kept");
+        assert_eq!(app.status, Status::Done);
+    }
+
+    #[test]
+    fn capturing_starts_recognition() {
+        let mut app = app(Status::Idle);
+        let _ = app.update(Message::Capture);
+        let _ = app.update(Message::Captured {
+            result: Ok(Some(vec![1])),
+            had_window: true,
+        });
+        assert!(app.window.is_some());
+        assert_eq!(app.status, Status::Recognizing);
     }
 
     #[test]
@@ -649,6 +740,7 @@ mod tests {
             [Message::Resize(window::Direction::West)]
         ));
         assert!(matches!(messages_at(490.0, 30.0)[..], [Message::Close]));
+        assert!(matches!(messages_at(370.0, 30.0)[..], [Message::Capture]));
     }
 
     #[test]

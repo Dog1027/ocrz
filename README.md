@@ -14,7 +14,9 @@ With `--ocr`:
    translates it through its OpenAI-compatible API. The translation appears as
    it is generated.
 
-Without it, an empty window opens for text you type or paste.
+Without it, an empty window opens for text you type or paste. Its capture button
+starts the same steps: the window hides while you select an area, and canceling
+brings it back with your text.
 
 The program does not stay in the background. Closing the window ends it.
 
@@ -53,7 +55,7 @@ with `Ctrl+C` but not edit.
 | <img src="assets/translation.svg" width="18" alt="Globe"> | Translation |
 | <img src="assets/refresh.svg" width="18" alt="Circular arrows"> | Translate again, or retry after an error |
 | <img src="assets/copy.svg" width="18" alt="Two sheets"> | Copy the text of that box |
-| <img src="assets/capture.svg" width="18" alt="Viewfinder"> | Reading the image; as a button, capture again |
+| <img src="assets/capture.svg" width="18" alt="Viewfinder"> | Select an area of the screen; at the bottom, the image is being read |
 | <img src="assets/busy.svg" width="18" alt="Hourglass"> | Translating |
 | <img src="assets/done.svg" width="18" alt="Check mark"> | Finished |
 | <img src="assets/close.svg" width="18" alt="Cross"> | Close the window |
