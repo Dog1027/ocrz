@@ -37,7 +37,8 @@ OCR works offline.
 ## The window
 
 The window uses icons instead of labels. The upper box holds the recognized text,
-which you can edit. The lower box holds the translation.
+which you can edit. The lower box holds the translation, which you can select and copy
+with `Ctrl+C` but not edit.
 
 | Icon | Meaning |
 | --- | --- |

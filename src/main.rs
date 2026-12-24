@@ -5,7 +5,7 @@ mod translate;
 
 use config::Config;
 use iced::widget::{
-    button, column, container, mouse_area, row, scrollable, space, svg, text, text_editor, tooltip,
+    button, column, container, mouse_area, row, space, svg, text, text_editor, tooltip,
 };
 use iced::{
     Center, Color, Element, Fill, Font, Length, Size, Subscription, Task, Theme, border, keyboard,
@@ -74,7 +74,7 @@ struct App {
     config: Config,
     image: Vec<u8>,
     source: text_editor::Content,
-    translation: String,
+    translation: text_editor::Content,
     status: Status,
     /// Incremented per translation, to ignore late events from an older one.
     run: u64,
@@ -102,6 +102,7 @@ enum Retry {
 enum Message {
     Recognized(Result<String, String>),
     Edited(text_editor::Action),
+    TranslationAction(text_editor::Action),
     Translate,
     Translation(u64, translate::Event),
     CopySource,
@@ -118,7 +119,7 @@ impl App {
             config: Config::default(),
             image: Vec::new(),
             source: text_editor::Content::new(),
-            translation: String::new(),
+            translation: text_editor::Content::new(),
             status: Status::Recognizing,
             run: 0,
             running: None,
@@ -145,7 +146,7 @@ impl App {
     fn translate(&mut self) -> Task<Message> {
         self.running = None;
         self.run += 1;
-        self.translation.clear();
+        self.translation = text_editor::Content::new();
         let source = self.source.text();
         if source.trim().is_empty() {
             self.status = Status::Notice("There is no text to translate.".into());
@@ -192,11 +193,14 @@ impl App {
                 };
             }
             Message::Edited(action) => self.source.perform(action),
+            // The translation can be selected and scrolled, but not changed.
+            Message::TranslationAction(action) if action.is_edit() => {}
+            Message::TranslationAction(action) => self.translation.perform(action),
             Message::Translate if self.status != Status::Recognizing => return self.translate(),
             Message::Translate => {}
             Message::Translation(run, _) if run != self.run => {}
             Message::Translation(_, event) => match event {
-                translate::Event::Text(text) => self.translation.push_str(&text),
+                translate::Event::Text(text) => append(&mut self.translation, text),
                 translate::Event::Done { truncated: false } => self.status = Status::Done,
                 translate::Event::Done { truncated: true } => {
                     self.status = Status::Notice("The text is too long and the translation is incomplete. Translate it in parts.".into());
@@ -210,7 +214,7 @@ impl App {
             },
             Message::CopySource => return iced::clipboard::write(self.source.text()),
             Message::CopyTranslation => {
-                return iced::clipboard::write(self.translation.trim().to_owned());
+                return iced::clipboard::write(self.translation.text().trim().to_owned());
             }
             Message::Retry(Retry::Recognize) => return self.recognize(),
             Message::Retry(Retry::Translate) => return self.translate(),
@@ -267,14 +271,12 @@ impl App {
             })
             .height(Fill);
 
-        let translation = container(
-            scrollable(text(self.translation.trim_start()).size(17).width(Fill))
-                .width(Fill)
-                .height(Fill),
-        )
-        .padding(12)
-        .height(Fill)
-        .style(box_style);
+        let translation = text_editor(&self.translation)
+            .on_action(Message::TranslationAction)
+            .size(17)
+            .padding(12)
+            .style(editor_style)
+            .height(Fill);
 
         let content = column![
             row![
@@ -344,6 +346,17 @@ impl App {
     }
 }
 
+/// Adds text at the end, keeping the cursor and selection where they are.
+fn append(content: &mut text_editor::Content, text: String) {
+    use text_editor::{Action, Edit, Motion};
+    let cursor = content.cursor();
+    // Moving also drops the selection, which pasting would otherwise replace.
+    content.perform(Action::Move(Motion::DocumentEnd));
+    content.perform(Action::Move(Motion::DocumentEnd));
+    content.perform(Action::Edit(Edit::Paste(text.into())));
+    content.move_to(cursor);
+}
+
 mod icons {
     pub const SOURCE: &[u8] = include_bytes!("../assets/source.svg");
     pub const TRANSLATION: &[u8] = include_bytes!("../assets/translation.svg");
@@ -399,17 +412,6 @@ fn window_style(theme: &Theme) -> container::Style {
     }
 }
 
-fn box_style(theme: &Theme) -> container::Style {
-    let palette = theme.extended_palette();
-    container::Style {
-        background: Some(palette.background.weakest.color.into()),
-        border: border::rounded(BOX_RADIUS)
-            .width(1)
-            .color(palette.background.weak.color),
-        ..Default::default()
-    }
-}
-
 fn details_style(theme: &Theme) -> container::Style {
     let palette = theme.extended_palette();
     container::Style {
@@ -420,7 +422,7 @@ fn details_style(theme: &Theme) -> container::Style {
     }
 }
 
-/// Matches `box_style`, with a colored outline while the editor has focus.
+/// A rounded box, with a colored outline while the editor has focus.
 fn editor_style(theme: &Theme, status: text_editor::Status) -> text_editor::Style {
     let palette = theme.extended_palette();
     let outline = match status {
@@ -508,7 +510,7 @@ mod tests {
             2,
             translate::Event::Text("new".into()),
         ));
-        assert_eq!(app.translation, "new");
+        assert_eq!(app.translation.text(), "new");
     }
 
     #[test]
@@ -559,6 +561,31 @@ mod tests {
         assert!(matches!(messages_at(490.0, 30.0)[..], [Message::Close]));
     }
 
+    #[test]
+    fn translation_is_selectable_but_read_only() {
+        use text_editor::{Action, Edit};
+        let mut app = app(Status::Translating);
+        let text = |t: &str| Message::Translation(0, translate::Event::Text(t.into()));
+        let _ = app.update(text("first"));
+        let _ = app.update(Message::TranslationAction(Action::SelectAll));
+        assert_eq!(app.translation.selection().as_deref(), Some("first"));
+
+        // Text that arrives later must neither replace nor extend the selection.
+        let _ = app.update(text(" second\nthird"));
+        assert_eq!(app.translation.text(), "first second\nthird");
+        assert_eq!(app.translation.selection().as_deref(), Some("first"));
+
+        for edit in [
+            Edit::Insert('x'),
+            Edit::Delete,
+            Edit::Backspace,
+            Edit::Enter,
+        ] {
+            let _ = app.update(Message::TranslationAction(Action::Edit(edit)));
+        }
+        assert_eq!(app.translation.text(), "first second\nthird");
+    }
+
     /// The whole flow. Requires a running FLM server:
     /// OCR_IMAGE=input.png SNAPSHOT=output cargo test --release -- --ignored
     #[test]
@@ -583,7 +610,11 @@ mod tests {
         for event in events {
             let _ = app.update(Message::Translation(run, event));
         }
-        println!("Translation {:?}\n{}", start.elapsed(), app.translation);
+        println!(
+            "Translation {:?}\n{}",
+            start.elapsed(),
+            app.translation.text()
+        );
         assert_eq!(app.status, Status::Done);
 
         if let Ok(path) = std::env::var("SNAPSHOT") {
