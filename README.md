@@ -2,15 +2,14 @@
 
 Select an area of the screen, read the English text in it, and print a
 Traditional Chinese translation in the terminal. A small window is available too.
-OCR and translation both run on your own machine.
+By default, OCR and translation both run on your own machine.
 
 ## How it works
 
 1. The desktop's own screenshot UI opens, and you select an area.
 2. [`ocrs`](https://github.com/robertknight/ocrs) reads the text on the CPU.
-3. A local [FastFlowLM](https://github.com/FastFlowLM/FastFlowLM) (FLM) server
-   translates it through its OpenAI-compatible API. The translation appears as
-   it is generated.
+3. A language model translates it through an OpenAI-compatible API, by default on
+   your own machine. The translation appears as it is generated.
 
 The program does not stay in the background. It ends when the translation is
 printed, or when you close the window.
@@ -20,7 +19,11 @@ printed, or when you close the window.
 - Linux with a desktop that provides the XDG screenshot portal (developed on
   GNOME with Wayland)
 - Rust and a C compiler
-- FLM running on port 52625 with the `translategemma:4b` model
+- A server with an OpenAI-compatible chat API that needs no API key, and a model
+  that can translate. The defaults expect
+  [FastFlowLM](https://github.com/FastFlowLM/FastFlowLM) (FLM) on port 52625 with
+  `translategemma:4b`; see [Configuration](#configuration) to use another server or
+  model. Only FLM has been tested.
 - The Noto Sans CJK TC font
 
 ## Installation
@@ -71,14 +74,14 @@ Errors go to stdout in the same way:
 | --- | --- |
 | `canceled` | The screen capture was canceled |
 | `capture_failed` | The screenshot could not be taken or read |
-| `flm_unreachable` | The FLM server is not running or `base_url` is wrong |
 | `internal` | The program could not start |
 | `invalid_arguments` | Wrong command line |
 | `invalid_config` | `config.toml` cannot be read |
-| `model_not_found` | FLM does not have the configured model |
+| `model_not_found` | The server does not have the configured model |
 | `no_text` | The image contains no recognizable text |
 | `ocr_failed` | The image could not be decoded, or OCR failed |
-| `translation_failed` | FLM returned another error or stopped early |
+| `server_unreachable` | The translation server is not running or `base_url` is wrong |
+| `translation_failed` | The server returned another error or stopped early |
 | `unreadable_image` | The image file cannot be opened |
 
 The exit status is 0 on success, 1 on failure or an incomplete translation, and 2
@@ -163,11 +166,12 @@ rm -r ~/.config/ocrz  # settings, if you created them
 ```
 
 If you set `XDG_CACHE_HOME` or `XDG_CONFIG_HOME`, look there instead. The program
-writes nowhere else. The translation model belongs to FLM and stays installed.
+writes nowhere else. The translation model belongs to the server, such as FLM,
+and stays installed.
 
 ## Development
 
 ```sh
 cargo test --release               # no server needed
-OCR_IMAGE=picture.png cargo test --release -- --ignored --nocapture  # needs FLM
+OCR_IMAGE=picture.png cargo test --release -- --ignored --nocapture  # needs the server
 ```

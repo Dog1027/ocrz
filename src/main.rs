@@ -42,8 +42,8 @@ JSON output:
   {\"source\":\"Hello.\",\"translation\":\"...\",\"truncated\":false}
   {\"error\":{\"code\":\"no_text\",\"message\":\"No text was found.\"}}
 
-  Error codes: canceled, capture_failed, flm_unreachable, internal,
-  invalid_arguments, invalid_config, model_not_found, no_text, ocr_failed,
+  Error codes: canceled, capture_failed, internal, invalid_arguments,
+  invalid_config, model_not_found, no_text, ocr_failed, server_unreachable,
   translation_failed, unreadable_image
 
 Files:
@@ -810,7 +810,7 @@ mod tests {
         assert_eq!(app.translation.text(), "first second\nthird");
     }
 
-    /// The whole flow. Requires a running FLM server:
+    /// The whole flow. Requires a running translation server:
     /// OCR_IMAGE=input.png SNAPSHOT=output cargo test --release -- --ignored
     #[test]
     #[ignore]

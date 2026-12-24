@@ -103,14 +103,14 @@ async fn request(
         .map_err(|e| {
             if e.is_connect() {
                 Failure::new(
-                    "flm_unreachable",
+                    "server_unreachable",
                     format!(
-                        "Cannot connect to FLM ({}). Make sure it is running.",
+                        "Cannot connect to the translation server ({}). Make sure it is running.",
                         config.base_url
                     ),
                 )
             } else {
-                format!("FLM did not respond properly: {e}").into()
+                format!("The translation server did not respond properly: {e}").into()
             }
         })?;
 
@@ -129,7 +129,7 @@ async fn request(
         let message = error.map_or(body, |error| error.message);
         return Err(Failure::new(
             code,
-            format!("FLM returned an error ({status}): {message}"),
+            format!("The translation server returned an error ({status}): {message}"),
         ));
     }
 
@@ -155,9 +155,11 @@ async fn request(
             }
         }
     }
-    Err("FLM closed the connection before the translation finished."
-        .to_owned()
-        .into())
+    Err(
+        "The translation server closed the connection before the translation finished."
+            .to_owned()
+            .into(),
+    )
 }
 
 #[derive(Deserialize)]
@@ -198,10 +200,13 @@ fn parse_line(line: &[u8]) -> Result<Option<Piece>, String> {
     if data == "[DONE]" {
         return Ok(None);
     }
-    let chunk: Chunk =
-        serde_json::from_str(data).map_err(|e| format!("Unexpected response from FLM: {e}"))?;
+    let chunk: Chunk = serde_json::from_str(data)
+        .map_err(|e| format!("Unexpected response from the translation server: {e}"))?;
     if let Some(error) = chunk.error {
-        return Err(format!("FLM returned an error: {}", error.message));
+        return Err(format!(
+            "The translation server returned an error: {}",
+            error.message
+        ));
     }
     Ok(chunk.choices.into_iter().next().map(|choice| Piece {
         text: choice.delta.content,
@@ -268,12 +273,12 @@ mod tests {
         };
         let events = collect(config, "hi");
         assert!(
-            matches!(&events[..], [Event::Failed(e)] if e.code == "flm_unreachable"),
+            matches!(&events[..], [Event::Failed(e)] if e.code == "server_unreachable"),
             "{events:?}"
         );
     }
 
-    /// Requires a running FLM server: cargo test --release -- --ignored
+    /// Requires a running translation server: cargo test --release -- --ignored
     #[test]
     #[ignore]
     fn live_translation_and_missing_model() {

@@ -1,6 +1,6 @@
-# Base URL of the OpenAI-compatible API served by FLM
+# Base URL of the OpenAI-compatible API of the translation server (default: FLM)
 base_url = "http://localhost:52625/v1"
-# Translation model; run `flm list` to see what is available
+# Translation model; with FLM, `flm list` shows what is available
 model = "translategemma:4b"
 # Target language, inserted into the prompt as is
 target_language = "Traditional Chinese (zh-TW)"
