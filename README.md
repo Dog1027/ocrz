@@ -1,12 +1,10 @@
 # ocrz0u44
 
-Select an area of the screen, read the English text in it, and see a Traditional
-Chinese translation in a small window. OCR and translation both run on your own
-machine.
+Select an area of the screen, read the English text in it, and print a
+Traditional Chinese translation in the terminal. A small window is available too.
+OCR and translation both run on your own machine.
 
 ## How it works
-
-With `--ocr`:
 
 1. The desktop's own screenshot UI opens, and you select an area.
 2. [`ocrs`](https://github.com/robertknight/ocrs) reads the text on the CPU.
@@ -14,11 +12,8 @@ With `--ocr`:
    translates it through its OpenAI-compatible API. The translation appears as
    it is generated.
 
-Without it, an empty window opens for text you type or paste. Its capture button
-starts the same steps: the window hides while you select an area, and canceling
-brings it back with your text.
-
-The program does not stay in the background. Closing the window ends it.
+The program does not stay in the background. It ends when the translation is
+printed, or when you close the window.
 
 ## Requirements
 
@@ -31,19 +26,29 @@ The program does not stay in the background. Closing the window ends it.
 ## Usage
 
 ```sh
-cargo run --release                 # open an empty window
-cargo run --release -- --ocr        # select an area of the screen
-cargo run --release -- picture.png  # read an image file
+cargo run --release                       # select an area, print the result
+cargo run --release -- picture.png        # read an image file, print the result
+cargo run --release -- --gui              # open an empty window
+cargo run --release -- --gui picture.png  # read an image file in the window
 ```
 
-In the empty window, type or paste English text and press `Ctrl+Enter`.
-
 After building, you can also run `target/release/ocrz0u44` directly.
+
+In the terminal, the English text goes to stderr and the translation to stdout,
+so you can pipe the translation on its own:
+
+```sh
+target/release/ocrz0u44 | wl-copy
+```
 
 The first OCR downloads two models (about 12 MB) into `models/`. After that,
 OCR works offline.
 
 ## The window
+
+With `--gui`, type or paste English text and press `Ctrl+Enter`, or use the capture
+button to select an area of the screen. The window hides while you select, and
+canceling brings it back with your text.
 
 The window uses icons instead of labels. The upper box holds the English text,
 which you can edit. The lower box holds the translation, which you can select and copy

@@ -1,4 +1,5 @@
 mod capture;
+mod cli;
 mod config;
 mod ocr;
 mod translate;
@@ -27,55 +28,73 @@ const BOX_RADIUS: f32 = 12.0;
 const BUTTON_RADIUS: f32 = 9.0;
 
 const USAGE: &str = "\
-Usage: ocrz0u44 [--ocr | IMAGE]
+Usage: ocrz0u44 [--gui] [IMAGE]
 
-  (no argument)  Open an empty window to type or paste text into
-  --ocr          Select an area of the screen and translate its text
-  IMAGE          Translate the text in an image file
-  -h, --help     Show this help";
+Translates the English text in an area of the screen that you select, or in an
+image file, and prints the result.
+
+  IMAGE       Read this image file instead of the screen
+  --gui       Open a window; without IMAGE it starts empty
+  -h, --help  Show this help";
 
 /// What to do at startup.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, PartialEq)]
 enum Start {
-    Empty,
-    Capture,
-    File(PathBuf),
+    Cli(Option<PathBuf>),
+    Gui(Option<PathBuf>),
     Help,
 }
 
 impl Start {
-    fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Self, String> {
-        let Some(first) = args.next() else {
-            return Ok(Self::Empty);
-        };
-        if let Some(extra) = args.next() {
-            return Err(format!("Unexpected argument: {}", extra.display()));
+    fn parse(args: impl Iterator<Item = OsString>) -> Result<Self, String> {
+        let mut gui = false;
+        let mut image = None;
+        for arg in args {
+            match arg.to_str() {
+                Some("--gui") => gui = true,
+                Some("-h" | "--help") => return Ok(Self::Help),
+                Some(flag) if flag.starts_with('-') => {
+                    return Err(format!("Unknown option: {flag}"));
+                }
+                _ if image.is_some() => {
+                    return Err(format!("Unexpected argument: {}", arg.display()));
+                }
+                _ => image = Some(PathBuf::from(arg)),
+            }
         }
-        match first.to_str() {
-            Some("--ocr") => Ok(Self::Capture),
-            Some("-h" | "--help") => Ok(Self::Help),
-            Some(flag) if flag.starts_with('-') => Err(format!("Unknown option: {flag}")),
-            _ => Ok(Self::File(first.into())),
-        }
+        Ok(if gui {
+            Self::Gui(image)
+        } else {
+            Self::Cli(image)
+        })
     }
 }
 
 fn main() -> ExitCode {
-    let start = match Start::parse(std::env::args_os().skip(1)) {
-        Ok(start) => start,
+    let image = match Start::parse(std::env::args_os().skip(1)) {
+        Ok(Start::Gui(image)) => image,
+        Ok(Start::Cli(image)) => {
+            return match cli::run(image) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        Ok(Start::Help) => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
         Err(e) => {
             eprintln!("{e}\n\n{USAGE}");
             return ExitCode::from(2);
         }
     };
-    if start == Start::Help {
-        println!("{USAGE}");
-        return ExitCode::SUCCESS;
-    }
 
     // A daemon keeps running without a window, which is needed while capturing.
     let result = iced::daemon(
-        move || App::new(start.clone()),
+        move || App::new(image.clone()),
         App::update,
         App::window_view,
     )
@@ -139,11 +158,7 @@ enum Retry {
 #[derive(Debug, Clone)]
 enum Message {
     Capture,
-    Captured {
-        result: Result<Option<Vec<u8>>, String>,
-        /// Whether a window was open before the capture.
-        had_window: bool,
-    },
+    Captured(Result<Option<Vec<u8>>, String>),
     Recognized(Result<String, String>),
     Edited(text_editor::Action),
     TranslationAction(text_editor::Action),
@@ -160,7 +175,8 @@ enum Message {
 }
 
 impl App {
-    fn new(start: Start) -> (Self, Task<Message>) {
+    /// Starts by recognizing the image file, or empty if there is none.
+    fn new(image: Option<PathBuf>) -> (Self, Task<Message>) {
         let mut app = Self {
             window: None,
             size: Size::new(520.0, 460.0),
@@ -172,10 +188,9 @@ impl App {
             run: 0,
             running: None,
         };
-        let task = match start {
-            Start::Empty | Start::Help => app.open_window(),
-            Start::Capture => Self::capture(false),
-            Start::File(path) => {
+        let task = match image {
+            None => app.open_window(),
+            Some(path) => {
                 let task = match std::fs::read(&path) {
                     Ok(image) => {
                         app.image = image;
@@ -211,19 +226,14 @@ impl App {
         open.then(|_| iced::widget::operation::focus(SOURCE_ID))
     }
 
-    fn capture(had_window: bool) -> Task<Message> {
-        let capture = async move {
-            if had_window {
-                // Let the closing animation finish, or the window ends up in
-                // the picture.
-                tokio::time::sleep(Duration::from_millis(300)).await;
-            }
+    fn capture() -> Task<Message> {
+        let capture = async {
+            // Let the closing animation finish, or the window ends up in the
+            // picture.
+            tokio::time::sleep(Duration::from_millis(300)).await;
             capture::capture().await
         };
-        Task::perform(capture, move |result| Message::Captured {
-            result,
-            had_window,
-        })
+        Task::perform(capture, Message::Captured)
     }
 
     fn recognize(&mut self) -> Task<Message> {
@@ -270,14 +280,10 @@ impl App {
                 // Close the window so that it does not cover the screen. The
                 // text stays here and is back when the window reopens.
                 if let Some(id) = self.window.take() {
-                    return Task::batch([window::close(id), Self::capture(true)]);
+                    return Task::batch([window::close(id), Self::capture()]);
                 }
             }
-            Message::Captured {
-                result: Ok(None),
-                had_window: false,
-            } => return iced::exit(),
-            Message::Captured { result, .. } => {
+            Message::Captured(result) => {
                 let task = match result {
                     Ok(Some(image)) => {
                         self.image = image;
@@ -614,7 +620,7 @@ mod tests {
     use iced_test::simulator::Simulator;
 
     fn app(status: Status) -> App {
-        let (mut app, _) = App::new(Start::Empty);
+        let (mut app, _) = App::new(None);
         app.status = status;
         app
     }
@@ -630,17 +636,20 @@ mod tests {
     #[test]
     fn parses_arguments() {
         let parse = |args: &[&str]| Start::parse(args.iter().map(OsString::from));
-        assert_eq!(parse(&[]), Ok(Start::Empty));
-        assert_eq!(parse(&["--ocr"]), Ok(Start::Capture));
-        assert_eq!(parse(&["a.png"]), Ok(Start::File("a.png".into())));
+        let image = || Some(PathBuf::from("a.png"));
+        assert_eq!(parse(&[]), Ok(Start::Cli(None)));
+        assert_eq!(parse(&["a.png"]), Ok(Start::Cli(image())));
+        assert_eq!(parse(&["--gui"]), Ok(Start::Gui(None)));
+        assert_eq!(parse(&["--gui", "a.png"]), Ok(Start::Gui(image())));
+        assert_eq!(parse(&["a.png", "--gui"]), Ok(Start::Gui(image())));
         assert_eq!(parse(&["--help"]), Ok(Start::Help));
-        assert!(parse(&["--orc"]).is_err());
-        assert!(parse(&["--ocr", "a.png"]).is_err());
+        assert!(parse(&["--ocr"]).is_err());
+        assert!(parse(&["a.png", "b.png"]).is_err());
     }
 
     #[test]
     fn starts_empty_and_translates_typed_text() {
-        let (mut app, _) = App::new(Start::Empty);
+        let (mut app, _) = App::new(None);
         assert_eq!(app.status, Status::Idle);
         app.source = text_editor::Content::with_text("Hello");
         let _ = app.update(Message::Translate);
@@ -658,10 +667,7 @@ mod tests {
         // The window closing for a capture must not end the program.
         assert_eq!(app.update(Message::Closed(window)).units(), 0);
 
-        let _ = app.update(Message::Captured {
-            result: Ok(None),
-            had_window: true,
-        });
+        let _ = app.update(Message::Captured(Ok(None)));
         assert!(app.window.is_some_and(|id| id != window));
         assert_eq!(app.source.text(), "kept");
         assert_eq!(app.status, Status::Done);
@@ -671,10 +677,7 @@ mod tests {
     fn capturing_starts_recognition() {
         let mut app = app(Status::Idle);
         let _ = app.update(Message::Capture);
-        let _ = app.update(Message::Captured {
-            result: Ok(Some(vec![1])),
-            had_window: true,
-        });
+        let _ = app.update(Message::Captured(Ok(Some(vec![1]))));
         assert!(app.window.is_some());
         assert_eq!(app.status, Status::Recognizing);
     }
