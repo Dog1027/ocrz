@@ -3,9 +3,15 @@ name = "ocrz"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["gui"]
+# The window opened by --gui.
+gui = ["dep:iced"]
+
 [dependencies]
 ashpd = { version = "0.14", features = ["screenshot"] }
-iced = { version = "0.14", features = ["svg", "tokio"] }
+futures = "0.3"
+iced = { version = "0.14", optional = true, features = ["svg", "tokio"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 ocrs = "0.14"
 reqwest = { version = "0.13", features = ["json"] }
@@ -17,4 +23,6 @@ toml = "1.2.3"
 url = "2.5.9"
 
 [dev-dependencies]
+# Lets the tests build without the gui feature, as iced_test needs a renderer.
+iced = "0.14"
 iced_test = "0.14.0"

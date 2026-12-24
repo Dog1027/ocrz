@@ -1,7 +1,7 @@
 use crate::config::Config;
 use crate::translate::{self, Event, Failure};
 use crate::{capture, ocr};
-use iced::futures::StreamExt;
+use futures::StreamExt;
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::PathBuf;

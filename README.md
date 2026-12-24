@@ -26,7 +26,7 @@ printed, or when you close the window.
   [FastFlowLM](https://github.com/FastFlowLM/FastFlowLM) (FLM) on port 52625 with
   `translategemma:4b`; see [Configuration](#configuration) to use another server or
   model. Only FLM has been tested.
-- The Noto Sans CJK TC font
+- The Noto Sans CJK TC font, for the window
 
 ## Installation
 
@@ -35,6 +35,14 @@ cargo install --path .
 ```
 
 This puts `ocrz` in `~/.cargo/bin`. Run the same command again to update.
+
+To leave out the window, which makes the program smaller and faster to build:
+
+```sh
+cargo install --path . --no-default-features
+```
+
+`--gui` and `--no-capture` are then unavailable.
 
 ## Usage
 

@@ -2730,6 +2730,7 @@ name = "ocrz"
 version = "0.1.0"
 dependencies = [
  "ashpd",
+ "futures",
  "iced",
  "iced_test",
  "image",

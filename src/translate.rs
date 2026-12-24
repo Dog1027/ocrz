@@ -1,5 +1,5 @@
 use crate::config::Config;
-use iced::futures::{SinkExt, Stream, channel::mpsc};
+use futures::{SinkExt, Stream, StreamExt, channel::mpsc, stream};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -59,13 +59,17 @@ fn join_lines(text: &str) -> String {
 
 /// Translates text, emitting each piece as it arrives.
 pub fn translate(config: Config, source: String) -> impl Stream<Item = Event> {
-    iced::stream::channel(32, async move |mut output: mpsc::Sender<Event>| {
+    let (mut output, events) = mpsc::channel(32);
+    let work = async move {
         let last = match request(&config, &source, &mut output).await {
             Ok(truncated) => Event::Done { truncated },
             Err(e) => Event::Failed(e),
         };
         let _ = output.send(last).await;
-    })
+    };
+    // Polling the stream also drives the request, so dropping it cancels both.
+    let work = stream::once(work).filter_map(async |()| None);
+    stream::select(events, work)
 }
 
 async fn request(
@@ -217,7 +221,6 @@ fn parse_line(line: &[u8]) -> Result<Option<Piece>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iced::futures::StreamExt;
 
     #[test]
     fn joins_lines_within_paragraphs() {
