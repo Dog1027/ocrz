@@ -11,31 +11,82 @@ use iced::{
     Center, Color, Element, Fill, Font, Length, Size, Subscription, Task, Theme, border, keyboard,
     mouse, window,
 };
+use std::ffi::OsString;
+use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
 const FONT: Font = Font::with_name("Noto Sans CJK TC");
 
+/// Identifies the source editor, to focus it when the window starts empty.
+const SOURCE_ID: &str = "source";
 const WINDOW_RADIUS: f32 = 14.0;
 /// Width of the strip along each edge that resizes the window.
 const EDGE: f32 = 6.0;
 const BOX_RADIUS: f32 = 12.0;
 const BUTTON_RADIUS: f32 = 9.0;
 
+const CAPTURE_FLAG: &str = "--ocr";
+const USAGE: &str = "\
+Usage: ocrz0u44 [--ocr | IMAGE]
+
+  (no argument)  Open an empty window to type or paste text into
+  --ocr          Select an area of the screen and translate its text
+  IMAGE          Translate the text in an image file
+  -h, --help     Show this help";
+
+/// What to do at startup.
+#[derive(Debug, PartialEq)]
+enum Start {
+    Empty,
+    Capture,
+    File(PathBuf),
+    Help,
+}
+
+impl Start {
+    fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Self, String> {
+        let Some(first) = args.next() else {
+            return Ok(Self::Empty);
+        };
+        if let Some(extra) = args.next() {
+            return Err(format!("Unexpected argument: {}", extra.display()));
+        }
+        match first.to_str() {
+            Some(CAPTURE_FLAG) => Ok(Self::Capture),
+            Some("-h" | "--help") => Ok(Self::Help),
+            Some(flag) if flag.starts_with('-') => Err(format!("Unknown option: {flag}")),
+            _ => Ok(Self::File(first.into())),
+        }
+    }
+}
+
 fn main() -> ExitCode {
-    // With an image path, recognize that file and leave it in place. Otherwise
-    // open the screenshot UI.
-    let image = match std::env::args_os().nth(1) {
-        Some(path) => std::fs::read(&path)
+    let start = match Start::parse(std::env::args_os().skip(1)) {
+        Ok(start) => start,
+        Err(e) => {
+            eprintln!("{e}\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let image = match start {
+        Start::Help => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Start::Empty => Ok(None),
+        Start::File(path) => std::fs::read(&path)
             .map(Some)
             .map_err(|e| format!("Cannot read {}: {e}", path.display())),
-        None => tokio::runtime::Runtime::new()
-            .map_err(|e| format!("Cannot start: {e}"))
-            .and_then(|runtime| runtime.block_on(capture::capture())),
-    };
-    let image = match image {
-        Ok(Some(bytes)) => Ok(bytes),
-        Ok(None) => return ExitCode::SUCCESS,
-        Err(e) => Err(e),
+        Start::Capture => {
+            let captured = tokio::runtime::Runtime::new()
+                .map_err(|e| format!("Cannot start: {e}"))
+                .and_then(|runtime| runtime.block_on(capture::capture()));
+            // Canceling the capture ends the program.
+            if let Ok(None) = captured {
+                return ExitCode::SUCCESS;
+            }
+            captured
+        }
     };
 
     let result = iced::application(move || App::new(image.clone()), App::update, App::view)
@@ -84,11 +135,16 @@ struct App {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Status {
+    /// Nothing has been translated yet.
+    Idle,
     Recognizing,
     Translating,
     Done,
     Notice(String),
-    Failed { message: String, retry: Retry },
+    Failed {
+        message: String,
+        retry: Retry,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -114,18 +170,20 @@ enum Message {
 }
 
 impl App {
-    fn new(image: Result<Vec<u8>, String>) -> (Self, Task<Message>) {
+    /// Starts by recognizing the image, or empty if there is none.
+    fn new(image: Result<Option<Vec<u8>>, String>) -> (Self, Task<Message>) {
         let mut app = Self {
             config: Config::default(),
             image: Vec::new(),
             source: text_editor::Content::new(),
             translation: text_editor::Content::new(),
-            status: Status::Recognizing,
+            status: Status::Idle,
             run: 0,
             running: None,
         };
         match image {
-            Ok(image) => app.image = image,
+            Ok(Some(image)) => app.image = image,
+            Ok(None) => return (app, iced::widget::operation::focus(SOURCE_ID)),
             Err(message) => {
                 app.status = Status::Failed {
                     message,
@@ -220,7 +278,9 @@ impl App {
             Message::Retry(Retry::Translate) => return self.translate(),
             // Capture again by restarting, so the old window does not cover the screen.
             Message::Retry(Retry::Capture) => {
-                match std::env::current_exe().and_then(|exe| Command::new(exe).spawn()) {
+                match std::env::current_exe()
+                    .and_then(|exe| Command::new(exe).arg(CAPTURE_FLAG).spawn())
+                {
                     Ok(_) => return iced::exit(),
                     Err(e) => {
                         self.status = Status::Failed {
@@ -258,6 +318,7 @@ impl App {
         let busy = self.status == Status::Recognizing;
 
         let source = text_editor(&self.source)
+            .id(SOURCE_ID)
             .on_action(Message::Edited)
             .size(14)
             .padding(12)
@@ -318,6 +379,7 @@ impl App {
 
     fn status_bar(&self) -> Element<'_, Message> {
         match &self.status {
+            Status::Idle => space().height(18).into(),
             Status::Recognizing => icon(icons::CAPTURE, text_color),
             Status::Translating => icon(icons::BUSY, text_color),
             Status::Done => icon(icons::DONE, |theme| theme.palette().success),
@@ -504,6 +566,26 @@ mod tests {
             ..Default::default()
         };
         Simulator::with_size(settings, Size::new(520.0, 460.0), app.view())
+    }
+
+    #[test]
+    fn parses_arguments() {
+        let parse = |args: &[&str]| Start::parse(args.iter().map(OsString::from));
+        assert_eq!(parse(&[]), Ok(Start::Empty));
+        assert_eq!(parse(&["--ocr"]), Ok(Start::Capture));
+        assert_eq!(parse(&["a.png"]), Ok(Start::File("a.png".into())));
+        assert_eq!(parse(&["--help"]), Ok(Start::Help));
+        assert!(parse(&["--orc"]).is_err());
+        assert!(parse(&["--ocr", "a.png"]).is_err());
+    }
+
+    #[test]
+    fn starts_empty_and_translates_typed_text() {
+        let (mut app, _) = App::new(Ok(None));
+        assert_eq!(app.status, Status::Idle);
+        app.source = text_editor::Content::with_text("Hello");
+        let _ = app.update(Message::Translate);
+        assert_eq!(app.status, Status::Translating);
     }
 
     #[test]

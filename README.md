@@ -6,11 +6,15 @@ machine.
 
 ## How it works
 
+With `--ocr`:
+
 1. The desktop's own screenshot UI opens, and you select an area.
 2. [`ocrs`](https://github.com/robertknight/ocrs) reads the text on the CPU.
 3. A local [FastFlowLM](https://github.com/FastFlowLM/FastFlowLM) (FLM) server
    translates it through its OpenAI-compatible API. The translation appears as
    it is generated.
+
+Without it, an empty window opens for text you type or paste.
 
 The program does not stay in the background. Closing the window ends it.
 
@@ -25,24 +29,27 @@ The program does not stay in the background. Closing the window ends it.
 ## Usage
 
 ```sh
-cargo run --release                 # select an area of the screen
-cargo run --release -- picture.png  # read an image file instead
+cargo run --release                 # open an empty window
+cargo run --release -- --ocr        # select an area of the screen
+cargo run --release -- picture.png  # read an image file
 ```
+
+In the empty window, type or paste English text and press `Ctrl+Enter`.
 
 After building, you can also run `target/release/ocrz0u44` directly.
 
-The first run downloads two OCR models (about 12 MB) into `models/`. After that,
+The first OCR downloads two models (about 12 MB) into `models/`. After that,
 OCR works offline.
 
 ## The window
 
-The window uses icons instead of labels. The upper box holds the recognized text,
+The window uses icons instead of labels. The upper box holds the English text,
 which you can edit. The lower box holds the translation, which you can select and copy
 with `Ctrl+C` but not edit.
 
 | Icon | Meaning |
 | --- | --- |
-| <img src="assets/source.svg" width="18" alt="Letter T"> | Recognized text |
+| <img src="assets/source.svg" width="18" alt="Letter T"> | English text |
 | <img src="assets/translation.svg" width="18" alt="Globe"> | Translation |
 | <img src="assets/refresh.svg" width="18" alt="Circular arrows"> | Translate again, or retry after an error |
 | <img src="assets/copy.svg" width="18" alt="Two sheets"> | Copy the text of that box |
