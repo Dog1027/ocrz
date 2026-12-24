@@ -36,7 +36,7 @@ impl From<String> for Failure {
 }
 
 /// Joins wrapped lines within a paragraph. Only blank lines separate paragraphs.
-pub fn join_lines(text: &str) -> String {
+fn join_lines(text: &str) -> String {
     let mut paragraphs: Vec<String> = vec![String::new()];
     for line in text.lines().map(str::trim) {
         let current = paragraphs

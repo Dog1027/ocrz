@@ -19,7 +19,7 @@ use std::time::Duration;
 
 const FONT: Font = Font::with_name("Noto Sans CJK TC");
 
-/// Identifies the source editor, to focus it when the window starts empty.
+/// Identifies the source editor, to focus it when the window opens.
 const SOURCE_ID: &str = "source";
 const WINDOW_RADIUS: f32 = 14.0;
 /// Width of the strip along each edge that resizes the window.
@@ -114,21 +114,17 @@ fn main() -> ExitCode {
     };
 
     // A daemon keeps running without a window, which is needed while capturing.
-    let result = iced::daemon(
-        move || App::new(image.clone()),
-        App::update,
-        App::window_view,
-    )
-    .title("OCR Translate")
-    .subscription(App::subscription)
-    .default_font(FONT)
-    // The root container paints the whole window, including its rounded
-    // corners, so the window itself is transparent and has no system frame.
-    .style(|_, theme| iced::theme::Style {
-        background_color: Color::TRANSPARENT,
-        text_color: theme.palette().text,
-    })
-    .run();
+    let result = iced::daemon(move || App::new(image.clone()), App::update, App::view)
+        .title("OCR Translate")
+        .subscription(App::subscription)
+        .default_font(FONT)
+        // The root container paints the whole window, including its rounded
+        // corners, so the window itself is transparent and has no system frame.
+        .style(|_, theme| iced::theme::Style {
+            background_color: Color::TRANSPARENT,
+            text_color: theme.palette().text,
+        })
+        .run();
 
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -144,7 +140,6 @@ struct App {
     window: Option<window::Id>,
     /// Remembered so that the window reopens at the same size.
     size: Size,
-    config: Config,
     image: Vec<u8>,
     source: text_editor::Content,
     translation: text_editor::Content,
@@ -201,7 +196,6 @@ impl App {
         let mut app = Self {
             window: None,
             size: Size::new(520.0, 460.0),
-            config: Config::default(),
             image: Vec::new(),
             source: text_editor::Content::new(),
             translation: text_editor::Content::new(),
@@ -274,8 +268,8 @@ impl App {
             return Task::none();
         }
         // Reload the config each time, so edits apply without a restart.
-        match Config::load() {
-            Ok(config) => self.config = config,
+        let config = match Config::load() {
+            Ok(config) => config,
             Err(message) => {
                 self.status = Status::Failed {
                     message,
@@ -283,13 +277,12 @@ impl App {
                 };
                 return Task::none();
             }
-        }
+        };
         self.status = Status::Translating;
         let run = self.run;
-        let (task, handle) = Task::run(
-            translate::translate(self.config.clone(), source),
-            move |e| Message::Translation(run, e),
-        )
+        let (task, handle) = Task::run(translate::translate(config, source), move |e| {
+            Message::Translation(run, e)
+        })
         .abortable();
         self.running = Some(handle.abort_on_drop());
         task
@@ -365,9 +358,15 @@ impl App {
             Message::Retry(Retry::Recognize) => return self.recognize(),
             Message::Retry(Retry::Translate) => return self.translate(),
             Message::Retry(Retry::Capture) => return self.update(Message::Capture),
-            Message::Drag => return window::latest().and_then(window::drag),
+            Message::Drag => {
+                if let Some(id) = self.window {
+                    return window::drag(id);
+                }
+            }
             Message::Resize(direction) => {
-                return window::latest().and_then(move |id| window::drag_resize(id, direction));
+                if let Some(id) = self.window {
+                    return window::drag_resize(id, direction);
+                }
             }
             Message::Resized(size) => self.size = size,
             // Closed by the desktop, not by a capture, which clears `window` first.
@@ -395,11 +394,7 @@ impl App {
         })
     }
 
-    fn window_view(&self, _window: window::Id) -> Element<'_, Message> {
-        self.view()
-    }
-
-    fn view(&self) -> Element<'_, Message> {
+    fn view(&self, _window: window::Id) -> Element<'_, Message> {
         let busy = self.status == Status::Recognizing;
 
         let source = text_editor(&self.source)
@@ -498,7 +493,8 @@ impl App {
 fn append(content: &mut text_editor::Content, text: String) {
     use text_editor::{Action, Edit, Motion};
     let cursor = content.cursor();
-    // Moving also drops the selection, which pasting would otherwise replace.
+    // Pasting would replace a selection. With one, the first move may only drop
+    // it, so move twice to be sure to reach the end.
     content.perform(Action::Move(Motion::DocumentEnd));
     content.perform(Action::Move(Motion::DocumentEnd));
     content.perform(Action::Edit(Edit::Paste(text.into())));
@@ -651,7 +647,11 @@ mod tests {
             default_font: FONT,
             ..Default::default()
         };
-        Simulator::with_size(settings, Size::new(520.0, 460.0), app.view())
+        Simulator::with_size(
+            settings,
+            Size::new(520.0, 460.0),
+            app.view(window::Id::unique()),
+        )
     }
 
     #[test]
@@ -829,8 +829,8 @@ mod tests {
         let mut app = app(Status::Recognizing);
         let _ = app.update(Message::Recognized(recognized));
         let (run, start) = (app.run, std::time::Instant::now());
-        let events: Vec<_> =
-            runtime.block_on(translate::translate(app.config.clone(), app.source.text()).collect());
+        let events: Vec<_> = runtime
+            .block_on(translate::translate(Config::load().unwrap(), app.source.text()).collect());
         for event in events {
             let _ = app.update(Message::Translation(run, event));
         }
