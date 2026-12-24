@@ -33,11 +33,13 @@ Usage: ocrz [--json | --gui [--no-capture]] [IMAGE]
 Translates the English text in an area of the screen that you select, or in an
 image file, and prints the result.
 
-  IMAGE         Read this image file instead of the screen
-  --json        Print one JSON object to stdout, for scripts and LLMs
-  --gui         Show the result in a window
-  --no-capture  With --gui, open an empty window instead of selecting an area
-  -h, --help    Show this help
+  IMAGE             Read this image file instead of the screen
+  -j, --json        Print one JSON object to stdout, for scripts and LLMs
+  -g, --gui         Show the result in a window
+  -n, --no-capture  With --gui, open an empty window instead of selecting an area
+  -h, --help        Show this help
+
+Short options can be combined, as in -gn.
 
 JSON output:
   {\"source\":\"Hello.\",\"translation\":\"...\",\"truncated\":false}
@@ -81,12 +83,16 @@ impl Start {
         let mut image = None;
         for arg in args {
             match arg.to_str() {
-                Some("--gui") => gui = true,
-                Some("--json") => json = true,
-                Some("--no-capture") => no_capture = true,
-                Some("-h" | "--help") => return Ok(Self::Help),
                 Some(flag) if flag.starts_with('-') => {
-                    return Err(format!("Unknown option: {flag}"));
+                    for option in split_options(flag) {
+                        match option.as_str() {
+                            "-g" | "--gui" => gui = true,
+                            "-j" | "--json" => json = true,
+                            "-n" | "--no-capture" => no_capture = true,
+                            "-h" | "--help" => return Ok(Self::Help),
+                            _ => return Err(format!("Unknown option: {option}")),
+                        }
+                    }
                 }
                 _ if image.is_some() => {
                     return Err(format!("Unexpected argument: {}", arg.display()));
@@ -112,6 +118,27 @@ impl Start {
     }
 }
 
+/// Splits combined short options, such as `-gn` into `-g` and `-n`.
+fn split_options(arg: &str) -> Vec<String> {
+    match arg.strip_prefix('-') {
+        Some(short) if !short.is_empty() && !short.starts_with('-') => {
+            short.chars().map(|c| format!("-{c}")).collect()
+        }
+        _ => vec![arg.to_owned()],
+    }
+}
+
+/// Whether JSON output was asked for, even if the command line is wrong.
+fn wants_json(mut args: impl Iterator<Item = OsString>) -> bool {
+    args.any(|arg| {
+        arg.to_str().is_some_and(|arg| {
+            split_options(arg)
+                .iter()
+                .any(|option| option == "-j" || option == "--json")
+        })
+    })
+}
+
 fn main() -> ExitCode {
     let source = match Start::parse(std::env::args_os().skip(1)) {
         Ok(Start::Gui(source)) => source,
@@ -123,7 +150,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Err(e) => {
-            if std::env::args_os().any(|arg| arg == "--json") {
+            if wants_json(std::env::args_os().skip(1)) {
                 cli::print_error(&translate::Failure::new("invalid_arguments", e));
             } else {
                 eprintln!("{e}\n\n{USAGE}");
@@ -702,15 +729,33 @@ mod tests {
         assert_eq!(parse(&["--gui", "a.png"]), gui_image());
         assert_eq!(parse(&["a.png", "--gui"]), gui_image());
         assert!(parse(&["--no-capture"]).is_err());
+        assert_eq!(parse(&["-g"]), Ok(Start::Gui(Source::Screen)));
+        assert_eq!(parse(&["-g", "-n"]), Ok(Start::Gui(Source::Empty)));
+        assert_eq!(parse(&["-gn"]), Ok(Start::Gui(Source::Empty)));
+        assert_eq!(parse(&["-ng"]), Ok(Start::Gui(Source::Empty)));
+        assert_eq!(parse(&["-h"]), Ok(Start::Help));
+        assert_eq!(parse(&["-gx"]), Err("Unknown option: -x".into()));
+        assert_eq!(parse(&["-"]), Err("Unknown option: -".into()));
+        assert_eq!(parse(&["--gn"]), Err("Unknown option: --gn".into()));
+        assert!(parse(&["-gj"]).is_err());
         assert_eq!(parse(&["--help"]), Ok(Start::Help));
         let json = Start::Cli {
             image: image(),
             json: true,
         };
+        assert_eq!(parse(&["-j", "a.png"]), parse(&["--json", "a.png"]));
         assert_eq!(parse(&["--json", "a.png"]), Ok(json));
         assert!(parse(&["--json", "--gui"]).is_err());
         assert!(parse(&["--ocr"]).is_err());
         assert!(parse(&["a.png", "b.png"]).is_err());
+    }
+
+    #[test]
+    fn json_is_detected_on_a_wrong_command_line() {
+        let wants = |args: &[&str]| wants_json(args.iter().map(OsString::from));
+        assert!(wants(&["--json", "--bad"]));
+        assert!(wants(&["-gj"]));
+        assert!(!wants(&["-g", "j.png", "--jso"]));
     }
 
     #[test]

@@ -46,6 +46,10 @@ ocrz --gui picture.png   # read an image file in the window
 ocrz --gui --no-capture  # open an empty window
 ```
 
+The options have short forms: `-g` for `--gui`, `-n` for `--no-capture`, `-j` for
+`--json` and `-h` for `--help`. They can be combined, so `ocrz -gn` opens an empty
+window.
+
 In the terminal, the English text goes to stderr and the translation to stdout,
 so you can pipe the translation on its own:
 
