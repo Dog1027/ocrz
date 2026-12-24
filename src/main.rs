@@ -404,7 +404,7 @@ fn resizable(content: Element<'_, Message>) -> Element<'_, Message> {
 
 fn window_style(theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(theme.palette().background.into()),
+        background: Some(theme.extended_palette().background.weakest.color.into()),
         border: border::rounded(WINDOW_RADIUS)
             .width(1)
             .color(theme.extended_palette().background.strong.color),
@@ -430,16 +430,24 @@ fn editor_style(theme: &Theme, status: text_editor::Status) -> text_editor::Styl
         _ => palette.background.weak.color,
     };
     text_editor::Style {
-        background: palette.background.weakest.color.into(),
+        background: palette.background.base.color.into(),
         border: border::rounded(BOX_RADIUS).width(1).color(outline),
         ..text_editor::default(theme, status)
     }
 }
 
 fn button_style(theme: &Theme, status: button::Status) -> button::Style {
+    let base = button::subtle(theme, status);
     button::Style {
         border: border::rounded(BUTTON_RADIUS),
-        ..button::subtle(theme, status)
+        // The resting color of `subtle` is the window color, so use the box color.
+        background: match status {
+            button::Status::Active | button::Status::Disabled => {
+                Some(theme.palette().background.into())
+            }
+            _ => base.background,
+        },
+        ..base
     }
 }
 
