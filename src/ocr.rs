@@ -16,7 +16,8 @@ pub async fn recognize(image: Vec<u8>) -> Result<String, String> {
 }
 
 async fn ensure_model(name: &str) -> Result<PathBuf, String> {
-    let path = models_dir().join(name);
+    let dir = models_dir().ok_or("Cannot find the home directory to store the OCR models in.")?;
+    let path = dir.join(name);
     if path.exists() {
         return Ok(path);
     }
@@ -33,7 +34,7 @@ async fn ensure_model(name: &str) -> Result<PathBuf, String> {
     // Write to a temporary file and rename it, so an interrupted run never
     // leaves a broken model behind.
     let partial = path.with_extension(format!("part{}", std::process::id()));
-    tokio::fs::create_dir_all(models_dir())
+    tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|e| fail(&e))?;
     tokio::fs::write(&partial, &bytes)

@@ -23,22 +23,28 @@ printed, or when you close the window.
 - FLM running on port 52625 with the `translategemma:4b` model
 - The Noto Sans CJK TC font
 
+## Installation
+
+```sh
+cargo install --path .
+```
+
+This puts `ocrz0u44` in `~/.cargo/bin`. Run the same command again to update.
+
 ## Usage
 
 ```sh
-cargo run --release                       # select an area, print the result
-cargo run --release -- picture.png        # read an image file, print the result
-cargo run --release -- --gui              # open an empty window
-cargo run --release -- --gui picture.png  # read an image file in the window
+ocrz0u44                    # select an area, print the result
+ocrz0u44 picture.png        # read an image file, print the result
+ocrz0u44 --gui              # open an empty window
+ocrz0u44 --gui picture.png  # read an image file in the window
 ```
-
-After building, you can also run `target/release/ocrz0u44` directly.
 
 In the terminal, the English text goes to stderr and the translation to stdout,
 so you can pipe the translation on its own:
 
 ```sh
-target/release/ocrz0u44 | wl-copy
+ocrz0u44 | wl-copy
 ```
 
 ### JSON output
@@ -47,7 +53,7 @@ For scripts and LLMs, `--json` prints a single JSON object on one line to stdout
 once the translation is finished:
 
 ```sh
-target/release/ocrz0u44 --json picture.png
+ocrz0u44 --json picture.png
 ```
 
 ```json
@@ -78,7 +84,7 @@ Errors go to stdout in the same way:
 The exit status is 0 on success, 1 on failure or an incomplete translation, and 2
 for a wrong command line. Without `--json`, canceling the capture exits with 0.
 
-The first OCR downloads two models (about 12 MB) into `models/`. After that,
+The first OCR downloads two models (about 12 MB) into `~/.cache/ocrz0u44/`. After that,
 OCR works offline.
 
 ## The window
@@ -117,7 +123,15 @@ again.
 
 ## Configuration
 
-Edit `config.toml`. Changes apply to the next translation.
+No config file is needed. To change a setting, create
+`~/.config/ocrz0u44/config.toml`:
+
+```sh
+mkdir -p ~/.config/ocrz0u44
+cp config.example.toml ~/.config/ocrz0u44/config.toml
+```
+
+Settings you leave out keep their default. Changes apply to the next translation.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -139,7 +153,17 @@ Edit `config.toml`. Changes apply to the next translation.
   correct in the upper box.
 - On Wayland the desktop decides where the window appears, and the window cannot
   keep itself on top.
-- The project path is fixed at compile time. Rebuild after moving the folder.
+
+## Removal
+
+```sh
+cargo uninstall ocrz0u44
+rm -r ~/.cache/ocrz0u44   # OCR models
+rm -r ~/.config/ocrz0u44  # settings, if you created them
+```
+
+If you set `XDG_CACHE_HOME` or `XDG_CONFIG_HOME`, look there instead. The program
+writes nowhere else. The translation model belongs to FLM and stays installed.
 
 ## Development
 

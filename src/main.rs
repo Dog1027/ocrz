@@ -46,6 +46,10 @@ JSON output:
   invalid_arguments, invalid_config, model_not_found, no_text, ocr_failed,
   translation_failed, unreadable_image
 
+Files:
+  ~/.config/ocrz0u44/config.toml  Settings (optional)
+  ~/.cache/ocrz0u44/              OCR models, downloaded when needed
+
 Exit status: 0 success, 1 failure or incomplete translation, 2 wrong usage
 
 Example:
