@@ -41,6 +41,43 @@ so you can pipe the translation on its own:
 target/release/ocrz0u44 | wl-copy
 ```
 
+### JSON output
+
+For scripts and LLMs, `--json` prints a single JSON object on one line to stdout
+once the translation is finished:
+
+```sh
+target/release/ocrz0u44 --json picture.png
+```
+
+```json
+{"source":"The disk is almost full.","translation":"磁碟快要滿了。","truncated":false}
+```
+
+`truncated` is `true` if the text was too long and the translation is incomplete.
+Errors go to stdout in the same way:
+
+```json
+{"error":{"code":"no_text","message":"No text was found."}}
+```
+
+| Code | Meaning |
+| --- | --- |
+| `canceled` | The screen capture was canceled |
+| `capture_failed` | The screenshot could not be taken or read |
+| `flm_unreachable` | The FLM server is not running or `base_url` is wrong |
+| `internal` | The program could not start |
+| `invalid_arguments` | Wrong command line |
+| `invalid_config` | `config.toml` cannot be read |
+| `model_not_found` | FLM does not have the configured model |
+| `no_text` | The image contains no recognizable text |
+| `ocr_failed` | The image could not be decoded, or OCR failed |
+| `translation_failed` | FLM returned another error or stopped early |
+| `unreadable_image` | The image file cannot be opened |
+
+The exit status is 0 on success, 1 on failure or an incomplete translation, and 2
+for a wrong command line. Without `--json`, canceling the capture exits with 0.
+
 The first OCR downloads two models (about 12 MB) into `models/`. After that,
 OCR works offline.
 

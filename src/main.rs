@@ -28,19 +28,33 @@ const BOX_RADIUS: f32 = 12.0;
 const BUTTON_RADIUS: f32 = 9.0;
 
 const USAGE: &str = "\
-Usage: ocrz0u44 [--gui] [IMAGE]
+Usage: ocrz0u44 [--json | --gui] [IMAGE]
 
 Translates the English text in an area of the screen that you select, or in an
 image file, and prints the result.
 
   IMAGE       Read this image file instead of the screen
+  --json      Print one JSON object to stdout, for scripts and LLMs
   --gui       Open a window; without IMAGE it starts empty
-  -h, --help  Show this help";
+  -h, --help  Show this help
+
+JSON output:
+  {\"source\":\"Hello.\",\"translation\":\"...\",\"truncated\":false}
+  {\"error\":{\"code\":\"no_text\",\"message\":\"No text was found.\"}}
+
+  Error codes: canceled, capture_failed, flm_unreachable, internal,
+  invalid_arguments, invalid_config, model_not_found, no_text, ocr_failed,
+  translation_failed, unreadable_image
+
+Exit status: 0 success, 1 failure or incomplete translation, 2 wrong usage
+
+Example:
+  ocrz0u44 --json picture.png";
 
 /// What to do at startup.
 #[derive(Debug, PartialEq)]
 enum Start {
-    Cli(Option<PathBuf>),
+    Cli { image: Option<PathBuf>, json: bool },
     Gui(Option<PathBuf>),
     Help,
 }
@@ -48,10 +62,12 @@ enum Start {
 impl Start {
     fn parse(args: impl Iterator<Item = OsString>) -> Result<Self, String> {
         let mut gui = false;
+        let mut json = false;
         let mut image = None;
         for arg in args {
             match arg.to_str() {
                 Some("--gui") => gui = true,
+                Some("--json") => json = true,
                 Some("-h" | "--help") => return Ok(Self::Help),
                 Some(flag) if flag.starts_with('-') => {
                     return Err(format!("Unknown option: {flag}"));
@@ -62,10 +78,13 @@ impl Start {
                 _ => image = Some(PathBuf::from(arg)),
             }
         }
+        if gui && json {
+            return Err("--json cannot be combined with --gui".into());
+        }
         Ok(if gui {
             Self::Gui(image)
         } else {
-            Self::Cli(image)
+            Self::Cli { image, json }
         })
     }
 }
@@ -73,21 +92,19 @@ impl Start {
 fn main() -> ExitCode {
     let image = match Start::parse(std::env::args_os().skip(1)) {
         Ok(Start::Gui(image)) => image,
-        Ok(Start::Cli(image)) => {
-            return match cli::run(image) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => {
-                    eprintln!("{e}");
-                    ExitCode::FAILURE
-                }
-            };
+        Ok(Start::Cli { image, json }) => {
+            return cli::run(image, json);
         }
         Ok(Start::Help) => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
         }
         Err(e) => {
-            eprintln!("{e}\n\n{USAGE}");
+            if std::env::args_os().any(|arg| arg == "--json") {
+                cli::print_error(&translate::Failure::new("invalid_arguments", e));
+            } else {
+                eprintln!("{e}\n\n{USAGE}");
+            }
             return ExitCode::from(2);
         }
     };
@@ -330,7 +347,7 @@ impl App {
                 translate::Event::Done { truncated: true } => {
                     self.status = Status::Notice("The text is too long and the translation is incomplete. Translate it in parts.".into());
                 }
-                translate::Event::Failed(message) => {
+                translate::Event::Failed(translate::Failure { message, .. }) => {
                     self.status = Status::Failed {
                         message,
                         retry: Retry::Translate,
@@ -637,12 +654,30 @@ mod tests {
     fn parses_arguments() {
         let parse = |args: &[&str]| Start::parse(args.iter().map(OsString::from));
         let image = || Some(PathBuf::from("a.png"));
-        assert_eq!(parse(&[]), Ok(Start::Cli(None)));
-        assert_eq!(parse(&["a.png"]), Ok(Start::Cli(image())));
+        assert_eq!(
+            parse(&[]),
+            Ok(Start::Cli {
+                image: None,
+                json: false
+            })
+        );
+        assert_eq!(
+            parse(&["a.png"]),
+            Ok(Start::Cli {
+                image: image(),
+                json: false
+            })
+        );
         assert_eq!(parse(&["--gui"]), Ok(Start::Gui(None)));
         assert_eq!(parse(&["--gui", "a.png"]), Ok(Start::Gui(image())));
         assert_eq!(parse(&["a.png", "--gui"]), Ok(Start::Gui(image())));
         assert_eq!(parse(&["--help"]), Ok(Start::Help));
+        let json = Start::Cli {
+            image: image(),
+            json: true,
+        };
+        assert_eq!(parse(&["--json", "a.png"]), Ok(json));
+        assert!(parse(&["--json", "--gui"]).is_err());
         assert!(parse(&["--ocr"]).is_err());
         assert!(parse(&["a.png", "b.png"]).is_err());
     }

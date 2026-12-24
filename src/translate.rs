@@ -10,7 +10,29 @@ pub enum Event {
     Done {
         truncated: bool,
     },
-    Failed(String),
+    Failed(Failure),
+}
+
+/// An error with a code that programs can rely on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Failure {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl Failure {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::new("translation_failed", message)
+    }
 }
 
 /// Joins wrapped lines within a paragraph. Only blank lines separate paragraphs.
@@ -50,7 +72,7 @@ async fn request(
     config: &Config,
     source: &str,
     output: &mut mpsc::Sender<Event>,
-) -> Result<bool, String> {
+) -> Result<bool, Failure> {
     // Bypass the system proxy so that local text is not sent elsewhere.
     let client = reqwest::Client::builder()
         .no_proxy()
@@ -80,23 +102,35 @@ async fn request(
         .await
         .map_err(|e| {
             if e.is_connect() {
-                format!(
-                    "Cannot connect to FLM ({}). Make sure it is running.",
-                    config.base_url
+                Failure::new(
+                    "flm_unreachable",
+                    format!(
+                        "Cannot connect to FLM ({}). Make sure it is running.",
+                        config.base_url
+                    ),
                 )
             } else {
-                format!("FLM did not respond properly: {e}")
+                format!("FLM did not respond properly: {e}").into()
             }
         })?;
 
     let status = response.status();
     if !status.is_success() {
         let body = response.text().await.unwrap_or_default();
-        let message = serde_json::from_str::<Chunk>(&body)
+        let error = serde_json::from_str::<Chunk>(&body)
             .ok()
-            .and_then(|chunk| chunk.error)
-            .map_or(body, |error| error.message);
-        return Err(format!("FLM returned an error ({status}): {message}"));
+            .and_then(|chunk| chunk.error);
+        // Without an API error in the body, a 404 means a wrong address instead.
+        let code = if status == reqwest::StatusCode::NOT_FOUND && error.is_some() {
+            "model_not_found"
+        } else {
+            "translation_failed"
+        };
+        let message = error.map_or(body, |error| error.message);
+        return Err(Failure::new(
+            code,
+            format!("FLM returned an error ({status}): {message}"),
+        ));
     }
 
     // Parse whole lines only, so a multi-byte character split across two
@@ -121,7 +155,9 @@ async fn request(
             }
         }
     }
-    Err("FLM closed the connection before the translation finished.".into())
+    Err("FLM closed the connection before the translation finished."
+        .to_owned()
+        .into())
 }
 
 #[derive(Deserialize)]
@@ -232,7 +268,7 @@ mod tests {
         };
         let events = collect(config, "hi");
         assert!(
-            matches!(&events[..], [Event::Failed(e)] if e.contains("Cannot connect to FLM")),
+            matches!(&events[..], [Event::Failed(e)] if e.code == "flm_unreachable"),
             "{events:?}"
         );
     }
@@ -270,7 +306,7 @@ mod tests {
             "hi",
         );
         assert!(
-            matches!(&events[..], [Event::Failed(e)] if e.contains("nope:1b")),
+            matches!(&events[..], [Event::Failed(e)] if e.code == "model_not_found" && e.message.contains("nope:1b")),
             "{events:?}"
         );
     }
