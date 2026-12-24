@@ -2,7 +2,7 @@ use serde::Deserialize;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-const APP: &str = "ocrz0u44";
+const APP: &str = "ocrz";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -22,7 +22,7 @@ impl Default for Config {
     }
 }
 
-/// `~/.config/ocrz0u44/config.toml`. The file is optional and never created.
+/// `~/.config/ocrz/config.toml`. The file is optional and never created.
 fn config_file() -> Option<PathBuf> {
     let dir = base_dir(
         std::env::var_os("XDG_CONFIG_HOME"),
@@ -32,7 +32,7 @@ fn config_file() -> Option<PathBuf> {
     Some(dir.join(APP).join("config.toml"))
 }
 
-/// `~/.cache/ocrz0u44`, which can be deleted at any time.
+/// `~/.cache/ocrz`, which can be deleted at any time.
 pub fn models_dir() -> Option<PathBuf> {
     let dir = base_dir(
         std::env::var_os("XDG_CACHE_HOME"),

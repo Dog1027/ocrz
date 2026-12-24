@@ -28,7 +28,7 @@ const BOX_RADIUS: f32 = 12.0;
 const BUTTON_RADIUS: f32 = 9.0;
 
 const USAGE: &str = "\
-Usage: ocrz0u44 [--json | --gui] [IMAGE]
+Usage: ocrz [--json | --gui] [IMAGE]
 
 Translates the English text in an area of the screen that you select, or in an
 image file, and prints the result.
@@ -47,13 +47,13 @@ JSON output:
   translation_failed, unreadable_image
 
 Files:
-  ~/.config/ocrz0u44/config.toml  Settings (optional)
-  ~/.cache/ocrz0u44/              OCR models, downloaded when needed
+  ~/.config/ocrz/config.toml  Settings (optional)
+  ~/.cache/ocrz/              OCR models, downloaded when needed
 
 Exit status: 0 success, 1 failure or incomplete translation, 2 wrong usage
 
 Example:
-  ocrz0u44 --json picture.png";
+  ocrz --json picture.png";
 
 /// What to do at startup.
 #[derive(Debug, PartialEq)]
@@ -238,7 +238,7 @@ impl App {
             decorations: false,
             min_size: Some(Size::new(340.0, 300.0)),
             platform_specific: window::settings::PlatformSpecific {
-                application_id: "ocrz0u44".into(),
+                application_id: "ocrz".into(),
                 ..Default::default()
             },
             ..Default::default()

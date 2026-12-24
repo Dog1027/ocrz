@@ -1,4 +1,4 @@
-# ocrz0u44
+# ocrz
 
 Select an area of the screen, read the English text in it, and print a
 Traditional Chinese translation in the terminal. A small window is available too.
@@ -29,22 +29,22 @@ printed, or when you close the window.
 cargo install --path .
 ```
 
-This puts `ocrz0u44` in `~/.cargo/bin`. Run the same command again to update.
+This puts `ocrz` in `~/.cargo/bin`. Run the same command again to update.
 
 ## Usage
 
 ```sh
-ocrz0u44                    # select an area, print the result
-ocrz0u44 picture.png        # read an image file, print the result
-ocrz0u44 --gui              # open an empty window
-ocrz0u44 --gui picture.png  # read an image file in the window
+ocrz                    # select an area, print the result
+ocrz picture.png        # read an image file, print the result
+ocrz --gui              # open an empty window
+ocrz --gui picture.png  # read an image file in the window
 ```
 
 In the terminal, the English text goes to stderr and the translation to stdout,
 so you can pipe the translation on its own:
 
 ```sh
-ocrz0u44 | wl-copy
+ocrz | wl-copy
 ```
 
 ### JSON output
@@ -53,7 +53,7 @@ For scripts and LLMs, `--json` prints a single JSON object on one line to stdout
 once the translation is finished:
 
 ```sh
-ocrz0u44 --json picture.png
+ocrz --json picture.png
 ```
 
 ```json
@@ -84,7 +84,7 @@ Errors go to stdout in the same way:
 The exit status is 0 on success, 1 on failure or an incomplete translation, and 2
 for a wrong command line. Without `--json`, canceling the capture exits with 0.
 
-The first OCR downloads two models (about 12 MB) into `~/.cache/ocrz0u44/`. After that,
+The first OCR downloads two models (about 12 MB) into `~/.cache/ocrz/`. After that,
 OCR works offline.
 
 ## The window
@@ -124,11 +124,11 @@ again.
 ## Configuration
 
 No config file is needed. To change a setting, create
-`~/.config/ocrz0u44/config.toml`:
+`~/.config/ocrz/config.toml`:
 
 ```sh
-mkdir -p ~/.config/ocrz0u44
-cp config.example.toml ~/.config/ocrz0u44/config.toml
+mkdir -p ~/.config/ocrz
+cp config.example.toml ~/.config/ocrz/config.toml
 ```
 
 Settings you leave out keep their default. Changes apply to the next translation.
@@ -157,9 +157,9 @@ Settings you leave out keep their default. Changes apply to the next translation
 ## Removal
 
 ```sh
-cargo uninstall ocrz0u44
-rm -r ~/.cache/ocrz0u44   # OCR models
-rm -r ~/.config/ocrz0u44  # settings, if you created them
+cargo uninstall ocrz
+rm -r ~/.cache/ocrz   # OCR models
+rm -r ~/.config/ocrz  # settings, if you created them
 ```
 
 If you set `XDG_CACHE_HOME` or `XDG_CONFIG_HOME`, look there instead. The program
