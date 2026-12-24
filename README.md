@@ -4,6 +4,8 @@ Select an area of the screen, read the English text in it, and print a
 Traditional Chinese translation in the terminal. A small window is available too.
 By default, OCR and translation both run on your own machine.
 
+<img src="assets/screenshot.png" width="520" alt="The ocrz window, with English text in the upper box and its Traditional Chinese translation in the lower box">
+
 ## How it works
 
 1. The desktop's own screenshot UI opens, and you select an area.
